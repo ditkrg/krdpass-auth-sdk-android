@@ -6,6 +6,9 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 10
   - package-ecosystem: "gradle"
     directory: "/"
@@ -13,6 +16,9 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
     # Flutter stable still scaffolds plugins at compileSdk 36. These AndroidX
     # lines require compileSdk 37, so adopting them in the shared native core
     # would make the current Flutter plugin impossible to consume.
