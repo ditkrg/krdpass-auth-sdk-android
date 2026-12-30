@@ -2,6 +2,7 @@ package krd.pass.auth
 
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.SocketEffect
 import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import org.junit.After
@@ -16,6 +17,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import kotlinx.coroutines.runBlocking
+import java.io.IOException
 import java.net.HttpURLConnection
 
 @RunWith(RobolectricTestRunner::class)
@@ -90,6 +92,52 @@ class CasClientTest {
         assertTrue(requestBody.contains("scope=openid%20profile") || requestBody.contains("scope=openid+profile"))
         assertTrue(requestBody.contains("code_challenge=test_challenge"))
         assertTrue(requestBody.contains("code_challenge_method=S256"))
+    }
+
+    @Test
+    fun `JSON null in a token response is absent, not the string null`() = runBlocking {
+        mockWebServer.enqueue(MockResponse.Builder().body(
+            """{"access_token":"at","id_token":null,"token_type":null,"refresh_token":null,"scope":null}""").build())
+
+        val tokens = casClient.refreshTokens("a-refresh-token")
+
+        assertNull(tokens.idToken)
+        assertNull(tokens.refreshToken)
+        assertNull(tokens.scope)
+        assertEquals("Bearer", tokens.tokenType)
+    }
+
+    @Test
+    fun `JSON null claims are absent from userinfo`() = runBlocking {
+        mockWebServer.enqueue(MockResponse.Builder().body("""{"sub":"s","name":null,"upn":null}""").build())
+
+        val info = casClient.getUserInfo("access-token")
+
+        assertNull(info.name)
+        assertNull(info.upn)
+    }
+
+    @Test
+    fun `a dropped connection never resends a code or a refresh token`() = runBlocking {
+        val ok = """{"access_token":"at"}"""
+        val calls = listOf<suspend () -> Unit>(
+            { casClient.exchangeCodeForTokens("code", "verifier", "https://example.com/cb") },
+            { casClient.refreshTokens("refresh-token") },
+        )
+        for (call in calls) {
+            val before = mockWebServer.requestCount
+            // The first response opens a pooled connection; OkHttp's silent resend needs one.
+            mockWebServer.enqueue(MockResponse.Builder().body("""{"sub":"s"}""").build())
+            mockWebServer.enqueue(MockResponse.Builder().onResponseStart(SocketEffect.CloseSocket()).build())
+            mockWebServer.enqueue(MockResponse.Builder().body(ok).build())
+            casClient.getUserInfo("access-token")
+
+            val outcome = runCatching { call() }
+
+            assertTrue("the drop must surface, got $outcome", outcome.exceptionOrNull() is IOException)
+            assertEquals(2, mockWebServer.requestCount - before)
+            mockWebServer.close(); setUp()
+        }
     }
 
     @Test(expected = CasException::class)

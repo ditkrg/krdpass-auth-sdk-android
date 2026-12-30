@@ -14,6 +14,7 @@ import androidx.core.net.toUri
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.nimbusds.jose.KeySourceException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -107,6 +108,9 @@ public object KrdpassAuth {
      * Generic register for ActivityResultCaller + LifecycleOwner (Fragments). Config-change flight
      * re-adoption detects recreation via [Activity.isChangingConfigurations], so it only applies to
      * Activity owners: a Fragment host's in-flight flow is still cancelled on rotation.
+     *
+     * The provider check needs a Context and a Fragment is not one, so from a Fragment call
+     * `register(this, requireActivity())`.
      */
     @JvmStatic
     public fun register(caller: ActivityResultCaller, lifecycleOwner: LifecycleOwner) {
@@ -821,7 +825,8 @@ public object KrdpassAuth {
     /**
      * [refreshTokens] against an explicit client and environment, without initializing the SDK.
      * A returned non-blank `id_token` is verified the way [verifyToken] verifies one; a refresh
-     * response with no `id_token` stays valid, OAuth does not require one.
+     * response with no `id_token` stays valid, OAuth does not require one. The signing keys load
+     * before the refresh token is spent: failing afterwards would lose the rotated replacement.
      */
     @JvmStatic
     @JvmOverloads
@@ -831,6 +836,11 @@ public object KrdpassAuth {
         refreshToken: String,
         scope: String? = null,
     ): KrdpassTokenResult = withContext(Dispatchers.IO) {
+        try {
+            TokenVerifier.prefetchKeys(environment.jwksEndpoint)
+        } catch (e: KeySourceException) {
+            throw KrdpassError.NetworkError("Could not load the signing keys; the refresh token was not used", e)
+        }
         val result = translatingCasErrors {
             CasClient.forConfig(clientId, environment).refreshTokens(refreshToken, scope)
         }

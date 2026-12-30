@@ -3,7 +3,17 @@ package krd.pass.auth
 import com.nimbusds.jose.JOSEException
 import com.nimbusds.jose.RemoteKeySourceException
 import com.nimbusds.jose.proc.BadJOSEException
+import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.crypto.RSASSASigner
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
+import com.nimbusds.jwt.JWTClaimsSet
+import com.nimbusds.jwt.SignedJWT
 import com.nimbusds.jwt.proc.BadJWTException
+import mockwebserver3.Dispatcher
+import mockwebserver3.MockResponse
+import mockwebserver3.MockWebServer
+import mockwebserver3.RecordedRequest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -45,6 +55,31 @@ class VerifyTokenErrorContractTest {
         val e = RemoteKeySourceException("Couldn't retrieve JWKS", IOException("timeout"))
 
         assertEquals("network_error", codeFor(e))
+    }
+
+    @Test
+    fun `an unreachable JWKS is network_error, on the first call and while rate limited`() {
+        val token = SignedJWT(
+            JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k").build(),
+            JWTClaimsSet.Builder().subject("s").build(),
+        ).apply { sign(RSASSASigner(RSAKeyGenerator(2048).generate())) }.serialize()
+        TokenVerifier.clearCache()
+        MockWebServer().use { server ->
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(503).build()
+            }
+            server.start()
+            val url = server.url("/jwks").toString()
+
+            val codes = List(4) {
+                runCatching { translatingVerifyErrors { TokenVerifier.verifyToken(url, token, null, null, 0) } }
+                    .exceptionOrNull() as KrdpassError.AuthenticationFailed
+            }
+
+            assertEquals(List(4) { "network_error" }, codes.map { it.code })
+            assertTrue(codes.none { it.message.endsWith("null") })
+        }
+        TokenVerifier.clearCache()
     }
 
     @Test

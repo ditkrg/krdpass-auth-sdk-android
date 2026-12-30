@@ -2,11 +2,16 @@ package krd.pass.auth
 
 import com.nimbusds.jose.JOSEException
 import com.nimbusds.jose.JWSAlgorithm
+import com.nimbusds.jose.KeySourceException
+import com.nimbusds.jose.jwk.JWKMatcher
+import com.nimbusds.jose.jwk.JWKSelector
+import com.nimbusds.jose.jwk.KeyType
 import com.nimbusds.jose.jwk.source.JWKSource
 import com.nimbusds.jose.jwk.source.JWKSourceBuilder
 import com.nimbusds.jose.proc.BadJOSEException
 import com.nimbusds.jose.proc.JWSVerificationKeySelector
 import com.nimbusds.jose.proc.SecurityContext
+import com.nimbusds.jose.util.DefaultResourceRetriever
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.JWTParser
 import com.nimbusds.jwt.proc.BadJWTException
@@ -33,6 +38,9 @@ internal object TokenVerifier {
     /** How long a thread waits for another thread's in-progress JWKS refresh before fetching itself. */
     private const val JWKS_REFRESH_TIMEOUT_MILLIS = 15L * 1000
 
+    /** Nimbus defaults to 500 ms, which an ordinary mobile connection exceeds. */
+    private const val JWKS_HTTP_TIMEOUT_MILLIS = 10 * 1000
+
     private const val MILLIS_PER_SECOND = 1000
 
     /** An unbounded skew would switch off the expiry check entirely. */
@@ -45,6 +53,16 @@ internal object TokenVerifier {
     /** Call when the configured environment changes. */
     fun clearCache() {
         jwksSources.clear()
+    }
+
+    /**
+     * Load the signing keys into the cache, so a caller about to spend a single-use credential
+     * learns first whether it can verify what comes back.
+     * @throws KeySourceException if the keys cannot be loaded.
+     */
+    @Throws(KeySourceException::class)
+    fun prefetchKeys(jwksUrl: String) {
+        getJwkSource(jwksUrl).get(JWKSelector(JWKMatcher.Builder().keyType(KeyType.RSA).build()), null)
     }
 
     /** Fetch this environment's JWKS and verify [token] against it. */
@@ -204,7 +222,9 @@ internal object TokenVerifier {
 
     private fun getJwkSource(url: String): JWKSource<SecurityContext> =
         jwksSources.computeIfAbsent(url) {
-            JWKSourceBuilder.create<SecurityContext>(URI.create(it).toURL())
+            val retriever = DefaultResourceRetriever(
+                JWKS_HTTP_TIMEOUT_MILLIS, JWKS_HTTP_TIMEOUT_MILLIS, JWKSourceBuilder.DEFAULT_HTTP_SIZE_LIMIT)
+            JWKSourceBuilder.create<SecurityContext>(URI.create(it).toURL(), retriever)
                 .cache(JWKS_CACHE_TTL_MILLIS, JWKS_REFRESH_TIMEOUT_MILLIS)
                 .retrying(true)
                 .build()

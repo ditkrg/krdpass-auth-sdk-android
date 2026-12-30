@@ -2,6 +2,7 @@ package krd.pass.auth
 
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.KeySourceException
 import com.nimbusds.jose.crypto.RSASSASigner
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.RSAKey
@@ -18,6 +19,7 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.Assert.fail
 import java.util.Date
+import java.util.concurrent.TimeUnit
 
 /**
  * The JWKS cache must be keyed by JWKS URL: a cache that ignores the URL would accept a token
@@ -81,6 +83,31 @@ class JwksCacheKeyingTest {
         TokenVerifier.verifyToken(production.jwksUrl(), token, ISSUER, AUDIENCE, SKEW)
 
         assertEquals("second verification should hit the cache", 1, production.requestCount)
+    }
+
+    @Test
+    fun `a JWKS slower than the Nimbus half-second default still verifies`() {
+        val body = JWKSet(productionKey.toPublicJWK()).toString()
+        production.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().headersDelay(900, TimeUnit.MILLISECONDS).body(body).build()
+        }
+
+        TokenVerifier.verifyToken(production.jwksUrl(), mint(productionKey), ISSUER, AUDIENCE, SKEW)
+    }
+
+    @Test
+    fun `prefetched keys serve the verification that follows`() {
+        TokenVerifier.prefetchKeys(production.jwksUrl())
+        TokenVerifier.verifyToken(production.jwksUrl(), mint(productionKey), ISSUER, AUDIENCE, SKEW)
+
+        assertEquals(1, production.requestCount)
+    }
+
+    @Test(expected = KeySourceException::class)
+    fun `prefetch reports an unreachable JWKS`() {
+        production.close()
+        TokenVerifier.prefetchKeys(production.jwksUrl())
     }
 
     private fun serverPublishing(key: RSAKey): MockWebServer {

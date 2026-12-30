@@ -1,7 +1,7 @@
 package krd.pass.auth
 
 import com.nimbusds.jose.JOSEException
-import com.nimbusds.jose.RemoteKeySourceException
+import com.nimbusds.jose.KeySourceException
 import com.nimbusds.jose.proc.BadJOSEException
 import java.io.IOException
 import java.text.ParseException
@@ -53,9 +53,9 @@ internal inline fun <T> translatingVerifyErrors(block: () -> T): T = try {
 internal fun verifyErrorToKrdpassError(e: Exception): KrdpassError = when (e) {
     // Already the public model (the missing-id_token guard): re-wrapping renames its code.
     is KrdpassError -> e
-    // A subclass of JOSEException, so it must be tested before it: the JWKS could not be
-    // retrieved, a transport problem that may succeed on retry.
-    is RemoteKeySourceException -> verifyFailure(e, "network_error")
+    // A subclass of JOSEException, so it must be tested before it. Covers a failed fetch, an
+    // unreadable key set and Nimbus's fetch rate limit: the token was never judged.
+    is KeySourceException -> verifyFailure(e, "network_error")
     is IOException -> verifyFailure(e, "network_error")
     is BadJOSEException -> verifyFailure(e, "invalid_id_token")
     is JOSEException -> verifyFailure(e, "invalid_id_token")
@@ -64,7 +64,8 @@ internal fun verifyErrorToKrdpassError(e: Exception): KrdpassError = when (e) {
 }
 
 private fun verifyFailure(cause: Exception, code: String): KrdpassError.AuthenticationFailed =
-    KrdpassError.AuthenticationFailed("ID token verification failed: ${cause.message}", code = code)
+    KrdpassError.AuthenticationFailed(
+        "ID token verification failed: ${cause.message ?: cause.javaClass.simpleName}", code = code)
 
 /** Upstream text (a provider error_description, a raw CAS body) reaches the app verbatim; cap it. */
 internal fun String.bounded(max: Int = MAX_UPSTREAM_TEXT_CHARS): String =
