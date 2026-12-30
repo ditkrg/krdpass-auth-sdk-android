@@ -18,7 +18,7 @@ Full integration guide, onboarding, error codes and security requirements:
 
 ```kotlin
 dependencies {
-    implementation("krd.pass:krdpass-auth:1.6.0")
+    implementation("krd.pass:krdpass-auth:1.6.1")
 }
 ```
 
@@ -139,7 +139,7 @@ Every error code, what emits it, and how to handle it:
 
 `getUserInfo`, `refreshTokens`, `revokeToken`, `verifyToken` and `decodeTokenUnverified` are
 `suspend` functions on `KrdpassAuth`. Scopes, claims and token handling rules:
-[Reference](https://docs.digital.gov.krd/software-development/04-interoperability/16-krdpass-reference.html).
+[Reference](https://docs.digital.gov.krd/software-development/04-interoperability/17-krdpass-reference.html).
 
 The SDK never persists tokens. Storage requirements:
 [Token storage](https://github.com/ditkrg/krdpass-auth-samples/blob/main/docs/TOKEN-STORAGE.md).

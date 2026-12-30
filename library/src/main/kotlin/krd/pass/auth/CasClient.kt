@@ -5,7 +5,9 @@ import kotlinx.coroutines.delay
 import okhttp3.FormBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.coroutines.executeAsync
+import okio.BufferedSink
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -114,7 +116,7 @@ internal class CasClient internal constructor(
 
         return execute(request, "PAR request") { body ->
             val json = JSONObject(body)
-            val requestUri = json.optString("request_uri")
+            val requestUri = json.optText("request_uri").orEmpty()
             if (requestUri.isBlank()) {
                 throw CasException("Invalid PAR response: missing or empty request_uri")
             }
@@ -140,7 +142,7 @@ internal class CasClient internal constructor(
             .add("code_verifier", codeVerifier)
             .build()
 
-        val request = Request.Builder().url(url).post(requestBody).build()
+        val request = Request.Builder().url(url).post(requestBody.sentOnce()).build()
 
         // An authorization code is single-use, so never retry the exchange (maxAttempts = 1): a
         // blip after the server already consumed the code replays it as an invalid_grant.
@@ -174,7 +176,7 @@ internal class CasClient internal constructor(
             .apply { if (!scope.isNullOrBlank()) add("scope", scope) }
             .build()
 
-        val request = Request.Builder().url(url).post(requestBody).build()
+        val request = Request.Builder().url(url).post(requestBody.sentOnce()).build()
         log("DEBUG", "Refreshing tokens at: $url (client_id=$clientId, refresh_token=[REDACTED])")
 
         // CAS may rotate refresh tokens (single-use), so never retry (maxAttempts = 1): replaying a
@@ -201,12 +203,27 @@ internal class CasClient internal constructor(
         execute(request, "Token revocation") { }
     }
 
+    /**
+     * maxAttempts bounds only this class's own loop: OkHttp also resends a POST by itself when a
+     * connection drops. A one-shot body stops it once sending has started, and still lets it try
+     * another address when the connection never opened.
+     */
+    private fun RequestBody.sentOnce(): RequestBody {
+        val body = this
+        return object : RequestBody() {
+            override fun contentType() = body.contentType()
+            override fun contentLength() = body.contentLength()
+            override fun writeTo(sink: BufferedSink) = body.writeTo(sink)
+            override fun isOneShot() = true
+        }
+    }
+
     private fun parseCasError(body: String): String {
         if (body.isBlank()) return body
         return try {
             val json = JSONObject(body)
-            val error = json.optString("error")
-            val description = json.optString("error_description")
+            val error = json.optText("error").orEmpty()
+            val description = json.optText("error_description").orEmpty()
             when {
                 error.isNotBlank() && description.isNotBlank() ->
                     "${sanitizeRawBody(error)}: ${sanitizeRawBody(description)}"
@@ -236,17 +253,17 @@ internal class CasClient internal constructor(
 
     private fun parseTokenResult(body: String): KrdpassTokenResult {
         val json = JSONObject(body)
-        val accessToken = json.optString("access_token")
+        val accessToken = json.optText("access_token").orEmpty()
         if (accessToken.isBlank()) {
             throw CasException("Invalid token response: missing or empty access_token")
         }
         return KrdpassTokenResult(
             accessToken = accessToken,
-            idToken = json.optString("id_token").takeIf { it.isNotBlank() },
-            tokenType = json.optString("token_type").takeIf { it.isNotBlank() } ?: "Bearer",
+            idToken = json.optText("id_token"),
+            tokenType = json.optText("token_type") ?: "Bearer",
             expiresIn = json.optInt("expires_in", DEFAULT_TOKEN_EXPIRES_IN_SECONDS),
-            refreshToken = json.optString("refresh_token").takeIf { it.isNotBlank() },
-            scope = json.optString("scope").takeIf { it.isNotBlank() },
+            refreshToken = json.optText("refresh_token"),
+            scope = json.optText("scope"),
         )
     }
 
@@ -254,29 +271,33 @@ internal class CasClient internal constructor(
         // getString throws on an absent `sub` but not an empty one. Empty is rejected here;
         // whitespace-only is deliberately not, so every SDK accepts the same userinfo response.
         val sub = json.getString("sub")
-        if (sub.isEmpty()) {
+        if (sub.isEmpty() || json.isNull("sub")) {
             throw JSONException("Invalid user info response: missing or empty sub field")
         }
         return KrdpassUserInfo(
             sub = sub,
-            name = json.optString("name").takeIf { it.isNotBlank() },
-            givenName = json.optString("given_name").takeIf { it.isNotBlank() },
-            familyName = json.optString("family_name").takeIf { it.isNotBlank() },
-            picture = json.optString("picture").takeIf { it.isNotBlank() } ?: json.optString("citizen_profile_picture").takeIf { it.isNotBlank() },
-            email = json.optString("email").takeIf { it.isNotBlank() },
-            citizenFirst = json.optString("citizen_first").takeIf { it.isNotBlank() },
-            citizenSecond = json.optString("citizen_second").takeIf { it.isNotBlank() },
-            citizenThird = json.optString("citizen_third").takeIf { it.isNotBlank() },
-            citizenSurname = json.optString("citizen_surname").takeIf { it.isNotBlank() },
-            citizenProfilePicture = json.optString("citizen_profile_picture").takeIf { it.isNotBlank() },
-            birthdate = json.optString("birthdate").takeIf { it.isNotBlank() },
-            sexAtBirth = json.optString("sex_at_birth").takeIf { it.isNotBlank() },
-            upn = json.optString("upn").takeIf { it.isNotBlank() },
+            name = json.optText("name"),
+            givenName = json.optText("given_name"),
+            familyName = json.optText("family_name"),
+            picture = json.optText("picture") ?: json.optText("citizen_profile_picture"),
+            email = json.optText("email"),
+            citizenFirst = json.optText("citizen_first"),
+            citizenSecond = json.optText("citizen_second"),
+            citizenThird = json.optText("citizen_third"),
+            citizenSurname = json.optText("citizen_surname"),
+            citizenProfilePicture = json.optText("citizen_profile_picture"),
+            birthdate = json.optText("birthdate"),
+            sexAtBirth = json.optText("sex_at_birth"),
+            upn = json.optText("upn"),
             upns = json.parseUpns(),
-            did = json.optString("did").takeIf { it.isNotBlank() },
+            did = json.optText("did"),
             raw = json.toMap()
         )
     }
+
+    /** `optString` turns a JSON null into the string "null", which would pass for a real value. */
+    private fun JSONObject.optText(name: String): String? =
+        if (isNull(name)) null else optString(name).takeIf { it.isNotBlank() }
 
     /**
      * The `upns` claim (historical UPNs): a JSON array of strings, or the empty list when the

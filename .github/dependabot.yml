@@ -6,6 +6,9 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
     open-pull-requests-limit: 10
   - package-ecosystem: "gradle"
     directory: "/"
@@ -13,6 +16,9 @@ updates:
       interval: "weekly"
     cooldown:
       default-days: 7
+    groups:
+      minor-and-patch:
+        update-types: ["minor", "patch"]
     # Flutter stable still scaffolds plugins at compileSdk 36. These AndroidX
     # lines require compileSdk 37, so adopting them in the shared native core
     # would make the current Flutter plugin impossible to consume.
@@ -25,6 +31,8 @@ updates:
         versions: [">=2.10.0"]
       - dependency-name: "androidx.lifecycle:lifecycle-runtime-ktx"
         versions: [">=2.10.0"]
+      - dependency-name: "com.squareup.okhttp3:*"
+        versions: [">=5.5.0"]
       # This shares the "kotlin" version ref with the compiler, so a bump here moves the
       # whole toolchain and raises the Kotlin floor for every Maven Central consumer.
       - dependency-name: "org.jetbrains.kotlin:kotlin-metadata-jvm"
