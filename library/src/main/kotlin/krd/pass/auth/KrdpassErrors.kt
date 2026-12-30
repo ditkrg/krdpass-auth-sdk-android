@@ -53,8 +53,8 @@ internal inline fun <T> translatingVerifyErrors(block: () -> T): T = try {
 internal fun verifyErrorToKrdpassError(e: Exception): KrdpassError = when (e) {
     // Already the public model (the missing-id_token guard): re-wrapping renames its code.
     is KrdpassError -> e
-    // A subclass of JOSEException, so it must be tested before it. Covers a failed fetch, an
-    // unreadable key set and Nimbus's fetch rate limit: the token was never judged.
+    // A subclass of JOSEException, so it must be tested before it. Covers a failed fetch and an
+    // unreadable key set: the token was never judged.
     is KeySourceException -> verifyFailure(e, "network_error")
     is IOException -> verifyFailure(e, "network_error")
     is BadJOSEException -> verifyFailure(e, "invalid_id_token")

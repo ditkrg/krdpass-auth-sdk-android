@@ -227,6 +227,9 @@ internal object TokenVerifier {
             JWKSourceBuilder.create<SecurityContext>(URI.create(it).toURL(), retriever)
                 .cache(JWKS_CACHE_TTL_MILLIS, JWKS_REFRESH_TIMEOUT_MILLIS)
                 .retrying(true)
+                // Nimbus's limit counts failed fetches, so an offline moment would keep refusing
+                // calls for 30 seconds after the network is back.
+                .rateLimited(false)
                 .build()
         }
 }

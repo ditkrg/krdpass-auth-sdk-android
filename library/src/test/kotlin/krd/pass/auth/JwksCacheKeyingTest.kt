@@ -9,12 +9,16 @@ import com.nimbusds.jose.jwk.RSAKey
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
 import com.nimbusds.jwt.SignedJWT
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import mockwebserver3.Dispatcher
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
 import mockwebserver3.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.Assert.fail
@@ -108,6 +112,37 @@ class JwksCacheKeyingTest {
     fun `prefetch reports an unreachable JWKS`() {
         production.close()
         TokenVerifier.prefetchKeys(production.jwksUrl())
+    }
+
+    @Test
+    fun `keys load as soon as the server recovers from a run of failures`() {
+        val healthy = production.dispatcher
+        production.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest) = MockResponse.Builder().code(503).build()
+        }
+        repeat(3) { runCatching { TokenVerifier.prefetchKeys(production.jwksUrl()) } }
+
+        production.dispatcher = healthy
+        TokenVerifier.prefetchKeys(production.jwksUrl())
+    }
+
+    @Test
+    fun `cancelling a verification does not wait for a stalled JWKS fetch`() = runBlocking {
+        production.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                MockResponse.Builder().headersDelay(4, TimeUnit.SECONDS).code(503).build()
+        }
+
+        val started = System.nanoTime()
+        val finished = withTimeoutOrNull(300) {
+            KrdpassAuth.verifyRefreshedIdTokenIfPresent(
+                mint(productionKey), production.jwksUrl(), ISSUER, AUDIENCE)
+            true
+        }
+
+        assertNull(finished)
+        val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        assertTrue("returned after $elapsed ms", elapsed < 2_000)
     }
 
     private fun serverPublishing(key: RSAKey): MockWebServer {

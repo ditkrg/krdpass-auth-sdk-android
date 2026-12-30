@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -109,8 +110,8 @@ public object KrdpassAuth {
      * re-adoption detects recreation via [Activity.isChangingConfigurations], so it only applies to
      * Activity owners: a Fragment host's in-flight flow is still cancelled on rotation.
      *
-     * The provider check needs a Context and a Fragment is not one, so from a Fragment call
-     * `register(this, requireActivity())`.
+     * The provider check needs a Context, which a Fragment is not. If a Fragment hosts sign-in,
+     * register its Activity in `Activity.onCreate()` and call [authenticate] from the Fragment.
      */
     @JvmStatic
     public fun register(caller: ActivityResultCaller, lifecycleOwner: LifecycleOwner) {
@@ -837,7 +838,7 @@ public object KrdpassAuth {
         scope: String? = null,
     ): KrdpassTokenResult = withContext(Dispatchers.IO) {
         try {
-            TokenVerifier.prefetchKeys(environment.jwksEndpoint)
+            verifying { TokenVerifier.prefetchKeys(environment.jwksEndpoint) }
         } catch (e: KeySourceException) {
             throw KrdpassError.NetworkError("Could not load the signing keys; the refresh token was not used", e)
         }
@@ -853,6 +854,13 @@ public object KrdpassAuth {
         result
     }
 
+    /**
+     * The JWKS fetch blocks its thread and ignores cancellation. On its own scope a cancelled
+     * caller returns at once, and the fetch still fills the cache for the next call.
+     */
+    private suspend fun <T> verifying(block: () -> T): T =
+        sdkScope.async(Dispatchers.IO) { block() }.await()
+
     internal suspend fun verifyRefreshedIdTokenIfPresent(
         idToken: String?,
         jwksUrl: String,
@@ -861,7 +869,7 @@ public object KrdpassAuth {
     ) {
         if (idToken.isNullOrBlank()) return
         translatingVerifyErrors {
-            TokenVerifier.verifyToken(jwksUrl, idToken, issuer, audience, clockSkewSeconds = 60)
+            verifying { TokenVerifier.verifyToken(jwksUrl, idToken, issuer, audience, clockSkewSeconds = 60) }
         }
     }
 
@@ -913,13 +921,15 @@ public object KrdpassAuth {
         translatingVerifyErrors {
             // The issuer is pinned, not optional: an unpinned verifier accepts a correctly signed
             // token from any issuer whose keys happen to be in the fetched JWKS.
-            TokenVerifier.verifyToken(
-                environment.jwksEndpoint,
-                idToken,
-                issuer = environment.authServerUrl,
-                audience = clientId,
-                clockSkewSeconds,
-            )
+            verifying {
+                TokenVerifier.verifyToken(
+                    environment.jwksEndpoint,
+                    idToken,
+                    issuer = environment.authServerUrl,
+                    audience = clientId,
+                    clockSkewSeconds,
+                )
+            }
         }
     }
 

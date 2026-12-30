@@ -58,7 +58,7 @@ class VerifyTokenErrorContractTest {
     }
 
     @Test
-    fun `an unreachable JWKS is network_error, on the first call and while rate limited`() {
+    fun `an unreachable JWKS is network_error on every call`() {
         val token = SignedJWT(
             JWSHeader.Builder(JWSAlgorithm.RS256).keyID("k").build(),
             JWTClaimsSet.Builder().subject("s").build(),
